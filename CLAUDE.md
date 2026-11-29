@@ -25,9 +25,27 @@ for the whole team to watch.
   so field names/casing are unconfirmed. Needs a real Windows host with
   WFP auditing or Sysmon installed, shipping through NXLog or Winlogbeat,
   before this moves off its branch - same bar stage 2 just cleared.
-- Not started: a per-host shipper for Linux (auditd or a small agent) -
-  the other half of intra-VLAN visibility, since pfSense only sees
-  traffic that crosses it, not host-to-host traffic on the same VLAN.
+- **`auditd-ingestion`** (local branch, not pushed): stage 3b, the Linux
+  half of per-host intra-VLAN visibility - an `auditd` normalizer +
+  listener covering `connect`/`accept`/`accept4` (see below), fed by a new
+  `scripts/auditd_shipper.py` tailer. **Validated against a real box**
+  (the collector itself, Minecraft/10.10.2.30, Ubuntu 24.04): real traffic
+  (`curl`, a throwaway `python3 -m http.server`) was generated, captured
+  with `auditctl`/raw `audit.log`, and fed through the actual parser +
+  listener end to end into the graph API. Two things the initial rule
+  design got wrong were caught this way, the same way pfSense's IPv6
+  field order was: modern glibc's `socket.accept()` calls the `accept4`
+  syscall, not `accept` - a rule watching only `connect,accept,bind`
+  produces zero inbound-connection records against a real modern Linux
+  box; and `bind()` has no peer to pair with into a src/dst edge under
+  this project's edge-only graph model, so it's intentionally not
+  edge-producing even though the rule still watches it. See
+  `backend/app/sources/auditd_parser.py`'s module docstring for the full
+  writeup, including the other gaps found and left unguessed (no local
+  src port/IP for `connect()`, no local dst port for `accept()`/`accept4()`,
+  `protocol` assumed `"tcp"`).
+- Not started: the Windows-equivalent validation for `winlog-ingestion`
+  (see above) - that's the other half of intra-VLAN visibility.
 
 Repo: https://github.com/Mooseman024/NetworkVisualizer (public).
 
@@ -38,7 +56,8 @@ Repo: https://github.com/Mooseman024/NetworkVisualizer (public).
   protocol, action, source_sensor}`.
 - `backend/app/normalizer.py` - `source_type -> NormalizedRecord`
   dispatch. `"generic"` and `"pfsense"` exist on `main`; `"winlog"` exists
-  on the unmerged `winlog-ingestion` branch.
+  on the unmerged `winlog-ingestion` branch; `"auditd"` exists on the
+  unmerged `auditd-ingestion` branch.
 - `backend/app/graph_state.py` - nodes/edges built purely from observed
   records (no pre-defined topology), pruned by TTL so the graph reflects
   current activity.
@@ -47,7 +66,11 @@ Repo: https://github.com/Mooseman024/NetworkVisualizer (public).
   `pfsense_syslog.py` (UDP syslog listener on :5140, `NV_PFSENSE_SYSLOG_PORT`
   to override), and on `winlog-ingestion`: `winlog_parser.py` +
   `winlog_listener.py` (TCP listener on :5141, `NV_WINLOG_LISTENER_PORT`
-  to override).
+  to override). On `auditd-ingestion`: `auditd_parser.py` +
+  `auditd_listener.py` (TCP listener on :5142, `NV_AUDITD_PORT` to
+  override) paired with `scripts/auditd_shipper.py`, a stdlib-only tailer
+  that runs on each monitored Linux host (not the collector) and ships
+  `/var/log/audit/audit.log` lines to the listener.
 - `frontend/index.html` - single-page 3D view (`3d-force-graph`/three.js),
   WebSocket-fed. No build step, no framework - keep it that way unless a
   real need shows up.
@@ -78,6 +101,25 @@ Repo: https://github.com/Mooseman024/NetworkVisualizer (public).
   IPv4/IPv6/ARP/unknown), adopted after researching that prior project -
   not allow/deny, since we don't have firewall action data wired into
   frontend color yet.
+- **auditd shipper: a local tailer over TCP, not `audisp-syslog`**: the
+  audisp plugin is a second pipeline on top of auditd's own file logging
+  (separately configured, its own drop-under-load risk) and still emits
+  one line per audit record, so the multi-line correlation problem doesn't
+  go away - it just adds a syslog header to strip. A small stdlib-only
+  Python tailer needs nothing installed beyond auditd itself. TCP (like
+  winlog, unlike pfSense's UDP) because a `connect`/`accept`/`accept4`
+  network event here is two correlated lines (`SYSCALL` + `SOCKADDR`), and
+  losing either one over UDP silently breaks the whole event, unlike
+  pfSense's one-line-per-datagram `filterlog`.
+- **auditd correlation: pair `SYSCALL`+`SOCKADDR` by the shared
+  `audit(timestamp:serial)` key directly, not via `type=EOE`**: EOE is the
+  textbook way to know an auditd event's lines are all in, but the real
+  validation box produced zero `EOE` records in its entire log. This
+  project's schema only ever needs the `SYSCALL` and `SOCKADDR` lines for
+  a given key anyway (not `CWD`/`PATH`/`PROCTITLE`/etc.), so waiting for
+  EOE was never actually necessary - pairing those two record types
+  directly is simpler and doesn't depend on a record type that may not
+  exist on a given install.
 - **Debugging approach**: when a rendering/visual bug is hard to reason
   about blindly, drive a real headless browser (Playwright, via
   `channel="chrome"` against the already-installed Chrome.app - avoids a
