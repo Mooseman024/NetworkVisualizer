@@ -61,7 +61,7 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(run_pfsense_listener(graph_state, port=PFSENSE_SYSLOG_PORT)),
         asyncio.create_task(run_auditd_listener(graph_state, port=AUDITD_LISTENER_PORT)),
         asyncio.create_task(run_winlog_listener(graph_state, port=WINLOG_LISTENER_PORT)),
-        asyncio.create_task(prune_loop()),
+        # asyncio.create_task(prune_loop()),  # temporarily disabled for demo, not a permanent design change
         asyncio.create_task(broadcast_loop()),
     ]
     yield
