@@ -150,27 +150,59 @@
   const NODE_COLORS = { known: '#6d28d9', unknown: '#22d3ee' };
   function nodeStatus(n) { return n.known ? 'known' : 'unknown'; }
 
-  function makeNodeLabelSprite(n) {
-    if (typeof SpriteText === 'undefined') return null;
-    try {
-      const sprite = new SpriteText(n.id);
-      sprite.color = NODE_COLORS[nodeStatus(n)];
-      sprite.textHeight = 3;
-      sprite.position.set(0, -6, 0);
-      return sprite;
-    } catch (e) {
-      console.warn('[NV] node label sprite failed, falling back to no label:', e);
-      return null;
+  // Known hosts render as bigger spheres with a translucent halo - a known
+  // host should read as a visual anchor at a glance, not just a different
+  // dot color. nodeVal controls sphere size directly (3d-force-graph scales
+  // radius as cbrt(val) * nodeRelSize); the halo is an extra object layered
+  // on top via nodeThreeObject, guarded the same way the label sprite is -
+  // THREE isn't guaranteed to be on window just because 3d-force-graph
+  // loaded, so a missing glow must degrade silently, not break rendering.
+  function nodeVal(n) { return n.known ? 2.2 : 1; }
+
+  function makeNodeExtras(n) {
+    const group = (typeof THREE !== 'undefined') ? new THREE.Group() : null;
+
+    if (typeof SpriteText !== 'undefined') {
+      try {
+        const sprite = new SpriteText(n.id);
+        sprite.color = NODE_COLORS[nodeStatus(n)];
+        sprite.textHeight = 3;
+        sprite.position.set(0, -6, 0);
+        if (group) group.add(sprite); else return sprite;
+      } catch (e) {
+        console.warn('[NV] node label sprite failed, falling back to no label:', e);
+      }
     }
+
+    if (group && n.known && typeof THREE !== 'undefined') {
+      try {
+        const radius = Math.cbrt(nodeVal(n)) * 4;
+        const glow = new THREE.Mesh(
+          new THREE.SphereGeometry(radius * 1.7, 12, 12),
+          new THREE.MeshBasicMaterial({
+            color: NODE_COLORS.known,
+            transparent: true,
+            opacity: 0.18,
+            depthWrite: false,
+          })
+        );
+        group.add(glow);
+      } catch (e) {
+        console.warn('[NV] known-host glow failed, skipping:', e);
+      }
+    }
+
+    return group;
   }
 
   const Graph = ForceGraph3D()(document.getElementById('graph'))
     .backgroundColor('#0a0e14')
     .nodeLabel(n => n.id)
     .nodeColor(n => NODE_COLORS[nodeStatus(n)])
+    .nodeVal(nodeVal)
     .nodeRelSize(4)
     .nodeThreeObjectExtend(true)
-    .nodeThreeObject(makeNodeLabelSprite)
+    .nodeThreeObject(makeNodeExtras)
     .linkColor(l => PROTOCOL_COLORS[linkProtocolCategory(l)])
     .linkWidth(l => Math.min(1 + Math.log(1 + (l.count || 1)), 5))
     .linkDirectionalArrowLength(5)
@@ -309,6 +341,25 @@
   // existing nodes keep their position across updates.
   const nodeById = new Map();
 
+  // A brand-new node otherwise spawns at the engine's default (near the
+  // origin) and then visibly flies across the scene to wherever the force
+  // layout settles it - which also drags on everything near its path. Spawning
+  // it already next to whichever already-positioned neighbor it connects to
+  // means it arrives roughly where it's going to end up anyway.
+  function spawnPositionNear(id, links) {
+    for (const l of links) {
+      const src = (l.source && typeof l.source === 'object') ? l.source.id : l.source;
+      const dst = (l.target && typeof l.target === 'object') ? l.target.id : l.target;
+      if (src !== id && dst !== id) continue;
+      const neighbor = nodeById.get(src === id ? dst : src);
+      if (neighbor && typeof neighbor.x === 'number') {
+        const jitter = () => (Math.random() - 0.5) * 20;
+        return { x: neighbor.x + jitter(), y: neighbor.y + jitter(), z: neighbor.z + jitter() };
+      }
+    }
+    return {}; // no positioned neighbor yet - fall back to the engine default
+  }
+
   function mergeSnapshot(data) {
     const seen = new Set();
     for (const n of data.nodes) {
@@ -317,7 +368,7 @@
       if (existing) {
         Object.assign(existing, n); // keeps x/y/z/vx/vy/vz untouched
       } else {
-        nodeById.set(n.id, { ...n });
+        nodeById.set(n.id, { ...n, ...spawnPositionNear(n.id, data.links) });
       }
     }
     for (const id of nodeById.keys()) {
