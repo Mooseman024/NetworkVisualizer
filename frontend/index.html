@@ -201,7 +201,7 @@
     .nodeColor(n => NODE_COLORS[nodeStatus(n)])
     .nodeVal(nodeVal)
     .nodeRelSize(4)
-    .nodeOpacity(1)
+    .nodeOpacity(0.9)
     .nodeThreeObjectExtend(true)
     .nodeThreeObject(makeNodeExtras)
     .linkColor(l => PROTOCOL_COLORS[linkProtocolCategory(l)])
@@ -239,11 +239,58 @@
   // and fling them apart instead of settling.
   Graph.d3Force('charge').strength(chargeStrength).distanceMax(300).distanceMin(10);
 
-  // Wider link distance plus stronger mutual repulsion among the (now
-  // unknown-only) default charge is what actually produces an even,
-  // roughly circular spread of neighbors around a known-host hub, rather
-  // than them clumping together on one side of it.
-  Graph.d3Force('link').distance(35);
+  // Charge force alone can't push the known hubs apart from EACH OTHER
+  // specifically - the positive charge that makes them attract their own
+  // neighbors would just as happily let two hubs drift close together too.
+  // A small custom force that only looks at known-vs-known pairs fixes
+  // that without touching how hubs treat their (unknown) neighbors.
+  const KNOWN_MIN_SEPARATION = 140;
+  const KNOWN_SEPARATION_STRENGTH = 0.3;
+  function forceKnownSeparation() {
+    let nodes = [];
+    function force(alpha) {
+      const knowns = nodes.filter(n => n.known);
+      for (let i = 0; i < knowns.length; i++) {
+        for (let j = i + 1; j < knowns.length; j++) {
+          const a = knowns[i], b = knowns[j];
+          let dx = (b.x || 0) - (a.x || 0);
+          let dy = (b.y || 0) - (a.y || 0);
+          let dz = (b.z || 0) - (a.z || 0);
+          const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 0.01;
+          if (dist >= KNOWN_MIN_SEPARATION) continue;
+          const push = (KNOWN_MIN_SEPARATION - dist) / dist * KNOWN_SEPARATION_STRENGTH * alpha;
+          dx *= push; dy *= push; dz *= push;
+          a.vx = (a.vx || 0) - dx; a.vy = (a.vy || 0) - dy; a.vz = (a.vz || 0) - dz;
+          b.vx = (b.vx || 0) + dx; b.vy = (b.vy || 0) + dy; b.vz = (b.vz || 0) + dz;
+        }
+      }
+    }
+    force.initialize = (ns) => { nodes = ns; };
+    return force;
+  }
+  Graph.d3Force('knownSeparation', forceKnownSeparation());
+
+  // Link distance now scales down with the non-hub endpoint's degree (how
+  // many edges touch it): a node with only one connection gets pulled in
+  // tight against its hub, one with several connections is allowed to sit
+  // further out. __degree is stamped onto each node in mergeSnapshot.
+  const BASE_LINK_DISTANCE = 35;
+  function linkDistance(l) {
+    const src = (l.source && typeof l.source === 'object') ? l.source : nodeById.get(l.source);
+    const dst = (l.target && typeof l.target === 'object') ? l.target : nodeById.get(l.target);
+    if (!src || !dst) return BASE_LINK_DISTANCE;
+    // Two known hosts linked directly to each other would otherwise have
+    // this spring pulling them to BASE_LINK_DISTANCE while
+    // forceKnownSeparation pushes them apart to KNOWN_MIN_SEPARATION - a
+    // permanent tug-of-war. Match the link's target to the separation
+    // force's floor so both forces agree on hub-hub distance.
+    if (src.known && dst.known) return KNOWN_MIN_SEPARATION;
+    const leaf = src.known ? dst : src; // whichever side isn't the hub
+    const leafDegree = leaf.__degree || 1;
+    const scale = Math.min(1, 0.4 + leafDegree * 0.15);
+    return BASE_LINK_DISTANCE * scale;
+  }
+  Graph.d3Force('link').distance(linkDistance);
 
   // The simulation recomputes forces for every node forever by default, so
   // as ephemeral connections keep adding/removing nodes every broadcast,
@@ -368,29 +415,64 @@
   // layout settles it - which also drags on everything near its path. Spawning
   // it already next to whichever already-positioned neighbor it connects to
   // means it arrives roughly where it's going to end up anyway.
+  // The golden angle (~137.5deg) is the standard trick for dropping points
+  // one at a time so they end up evenly spread round a circle no matter
+  // how many you end up with - sunflower seed heads use the same angle.
+  // Each new spoke lands in the current biggest gap, so 3 neighbors come
+  // out just as evenly spaced as 30 would.
+  const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+  const HUB_RING_RADIUS = 40;
+
   function spawnPositionNear(id, links) {
     for (const l of links) {
       const src = (l.source && typeof l.source === 'object') ? l.source.id : l.source;
       const dst = (l.target && typeof l.target === 'object') ? l.target.id : l.target;
       if (src !== id && dst !== id) continue;
       const neighbor = nodeById.get(src === id ? dst : src);
-      if (neighbor && typeof neighbor.x === 'number') {
-        const jitter = () => (Math.random() - 0.5) * 20;
-        return { x: neighbor.x + jitter(), y: neighbor.y + jitter(), z: neighbor.z + jitter() };
+      if (!neighbor || typeof neighbor.x !== 'number') continue;
+      if (neighbor.known) {
+        const i = (neighbor.__spokeCount = (neighbor.__spokeCount || 0) + 1);
+        const theta = i * GOLDEN_ANGLE;
+        return {
+          x: neighbor.x + Math.cos(theta) * HUB_RING_RADIUS,
+          y: neighbor.y + (Math.random() - 0.5) * 10,
+          z: neighbor.z + Math.sin(theta) * HUB_RING_RADIUS,
+        };
       }
+      const jitter = () => (Math.random() - 0.5) * 20;
+      return { x: neighbor.x + jitter(), y: neighbor.y + jitter(), z: neighbor.z + jitter() };
     }
     return {}; // no positioned neighbor yet - fall back to the engine default
   }
 
+  // Edge count per node, recomputed every snapshot - feeds linkDistance's
+  // degree-based scaling above. Keyed by id since links name endpoints by
+  // id (or, once d3 has resolved them, by node object) depending on when
+  // this runs relative to a tick.
+  function computeDegrees(links) {
+    const degree = new Map();
+    for (const l of links) {
+      const src = (l.source && typeof l.source === 'object') ? l.source.id : l.source;
+      const dst = (l.target && typeof l.target === 'object') ? l.target.id : l.target;
+      degree.set(src, (degree.get(src) || 0) + 1);
+      degree.set(dst, (degree.get(dst) || 0) + 1);
+    }
+    return degree;
+  }
+
   function mergeSnapshot(data) {
+    const degrees = computeDegrees(data.links);
     const seen = new Set();
     for (const n of data.nodes) {
       seen.add(n.id);
       const existing = nodeById.get(n.id);
       if (existing) {
-        Object.assign(existing, n); // keeps x/y/z/vx/vy/vz untouched
+        Object.assign(existing, n); // keeps x/y/z/vx/vy/vz/__spokeCount untouched
+        existing.__degree = degrees.get(n.id) || 0;
       } else {
-        nodeById.set(n.id, { ...n, ...spawnPositionNear(n.id, data.links) });
+        const fresh = { ...n, ...spawnPositionNear(n.id, data.links) };
+        fresh.__degree = degrees.get(n.id) || 0;
+        nodeById.set(n.id, fresh);
       }
     }
     for (const id of nodeById.keys()) {
