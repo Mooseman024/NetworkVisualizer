@@ -94,8 +94,8 @@
 <div id="legend">
   <div class="section">
     <div class="heading">Links</div>
-    <div><span class="swatch" style="background:#22c55e"></span>Connection</div>
-    <div><span class="swatch" style="background:#facc15"></span>IPv6</div>
+    <div><span class="swatch" style="background:#facc15"></span>Connection</div>
+    <div><span class="swatch" style="background:#22c55e"></span>IPv6</div>
     <div><span class="swatch" style="background:#ec4899"></span>ARP</div>
   </div>
   <div class="section">
@@ -112,15 +112,15 @@
   const statusTextEl = document.getElementById('statusText');
   const statusCountsEl = document.getElementById('statusCounts');
 
-  // Connections are green by default, with IPv6 and ARP picked out as the
-  // two cases worth visually distinguishing (superseded Monopticon's
-  // allow/deny-style per-protocol scheme now that known/unknown host
-  // status is the thing being highlighted on nodes instead).
+  // Connections are yellow by default, with IPv6 (green) and ARP (magenta)
+  // picked out as the two cases worth visually distinguishing (superseded
+  // Monopticon's allow/deny-style per-protocol scheme now that known/
+  // unknown host status is the thing being highlighted on nodes instead).
   const PROTOCOL_COLORS = {
-    ipv4: '#22c55e',    // green
-    ipv6: '#facc15',    // yellow
+    ipv4: '#facc15',    // yellow
+    ipv6: '#22c55e',    // green
     arp: '#ec4899',     // magenta
-    unknown: '#22c55e', // green
+    unknown: '#facc15', // yellow
   };
 
   function linkProtocolCategory(l) {
@@ -201,6 +201,7 @@
     .nodeColor(n => NODE_COLORS[nodeStatus(n)])
     .nodeVal(nodeVal)
     .nodeRelSize(4)
+    .nodeOpacity(0.75)
     .nodeThreeObjectExtend(true)
     .nodeThreeObject(makeNodeExtras)
     .linkColor(l => PROTOCOL_COLORS[linkProtocolCategory(l)])
