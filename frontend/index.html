@@ -94,12 +94,23 @@
   // Hover tooltip stays as a fallback/detail view, but the real "can read
   // this from across the room" labeling is the persistent sprite below -
   // hover-only labels are useless for a team glancing at a shared monitor.
+  // Guarded: a blocked/failed CDN load for three-spritetext (e.g. a
+  // network-restricted viewing machine) must degrade to "no label", not
+  // take the whole node renderer down with it - 3d-force-graph calls this
+  // once per node, so an unguarded throw here previously meant no nodes
+  // rendered at all, not just missing labels.
   function makeNodeLabelSprite(n) {
-    const sprite = new SpriteText(n.id);
-    sprite.color = n.is_self ? '#ffcc00' : '#cde';
-    sprite.textHeight = n.is_self ? 4 : 3;
-    sprite.position.set(0, -6, 0);
-    return sprite;
+    if (typeof SpriteText === 'undefined') return null;
+    try {
+      const sprite = new SpriteText(n.id);
+      sprite.color = n.is_self ? '#ffcc00' : '#cde';
+      sprite.textHeight = n.is_self ? 4 : 3;
+      sprite.position.set(0, -6, 0);
+      return sprite;
+    } catch (e) {
+      console.warn('[NV] node label sprite failed, falling back to no label:', e);
+      return null;
+    }
   }
 
   const Graph = ForceGraph3D()(document.getElementById('graph'))
