@@ -6,38 +6,176 @@
 <style>
   html, body, #graph { margin: 0; padding: 0; width: 100%; height: 100%; background: #0a0e14; overflow: hidden; }
   #status { position: fixed; top: 10px; left: 10px; color: #8fa; font: 12px monospace; z-index: 10; }
+  #freezeBtn {
+    position: fixed; top: 10px; right: 10px; z-index: 10;
+    font: 12px monospace; padding: 6px 12px; cursor: pointer;
+    background: #1a2230; color: #cde; border: 1px solid #3a4a60; border-radius: 4px;
+  }
+  #freezeBtn.frozen { background: #3a2a1a; color: #fc8; border-color: #c85; }
 </style>
 </head>
 <body>
 <div id="status">connecting...</div>
+<button id="freezeBtn">Freeze</button>
 <div id="graph"></div>
 <script src="https://unpkg.com/3d-force-graph"></script>
 <script>
   const statusEl = document.getElementById('status');
+
+  // Color scheme adopted from Monopticon (github.com/NSkelsey/monopticon):
+  // links are colored by protocol family rather than by allow/deny, since
+  // that's what we actually have data for before pfSense/host logs exist.
+  const PROTOCOL_COLORS = {
+    ipv4: '#2dd4bf',    // teal
+    ipv6: '#a78bfa',    // purple
+    arp: '#facc15',     // yellow
+    unknown: '#f87171', // red
+  };
+
+  function linkProtocolCategory(l) {
+    const protocols = l.protocols || [];
+    if (protocols.includes('arp')) return 'arp';
+    const srcId = (l.source && typeof l.source === 'object') ? l.source.id : l.source;
+    const dstId = (l.target && typeof l.target === 'object') ? l.target.id : l.target;
+    if ((srcId && srcId.includes(':')) || (dstId && dstId.includes(':'))) return 'ipv6';
+    if (protocols.length === 0) return 'unknown';
+    return 'ipv4';
+  }
+
+  function pinNode(n) {
+    if (typeof n.x !== 'number') return;
+    n.fx = n.x; n.fy = n.y; n.fz = n.z;
+    n.vx = 0; n.vy = 0; n.vz = 0;
+  }
 
   const Graph = ForceGraph3D()(document.getElementById('graph'))
     .backgroundColor('#0a0e14')
     .nodeLabel(n => n.id)
     .nodeColor(n => n.is_self ? '#ffcc00' : '#4da6ff')
     .nodeRelSize(4)
-    .linkColor(l => (l.actions || []).includes('deny') ? '#ff4444' : '#66ff99')
+    .linkColor(l => PROTOCOL_COLORS[linkProtocolCategory(l)])
     .linkWidth(l => Math.min(1 + Math.log(1 + (l.count || 1)), 5))
     .linkDirectionalArrowLength(5)
     .linkDirectionalArrowRelPos(1)
     .linkDirectionalParticles(2)
     .linkDirectionalParticleWidth(2)
     .linkDirectionalParticleSpeed(0.006)
+    .enableNodeDrag(true)
+    .onNodeDragEnd(pinNode) // dropped nodes stay exactly where placed
     .graphData({ nodes: [], links: [] });
+
+  // Default repulsion (forceManyBody) computes a force between every node
+  // pair regardless of distance, which kept pushing weakly-connected nodes
+  // (we get a lot of these from short-lived ephemeral connections) further
+  // out on every reheat - that's the "floating away" drift. distanceMax
+  // caps the range the force is even computed over, so repulsion stops
+  // contributing once nodes are already far enough apart instead of
+  // pushing indefinitely.
+  Graph.d3Force('charge').strength(-15).distanceMax(300);
+
+  // The simulation recomputes forces for every node forever by default, so
+  // as ephemeral connections keep adding/removing nodes every broadcast,
+  // the whole graph keeps jostling - not just the newcomers. A node that's
+  // held a stable position for SETTLE_DELAY_MS gets pinned automatically,
+  // independent of the Freeze button, so the layout settles down instead
+  // of perpetually drifting as it grows.
+  const SETTLE_DELAY_MS = 1500;
+  setInterval(() => {
+    const now = Date.now();
+    nodeById.forEach(n => {
+      if (n.fx != null || typeof n.x !== 'number') return;
+      if (n.__posSince == null) { n.__posSince = now; return; }
+      if (now - n.__posSince > SETTLE_DELAY_MS) pinNode(n);
+    });
+  }, 200);
+
+  // Freeze: pin every known node at its current position (fx/fy/fz) and
+  // zero its velocity, then kill repulsion too. Fixed nodes are given
+  // their fx/fy/fz position directly on every simulation tick regardless
+  // of alpha/forces, so this holds even through the periodic reheats from
+  // incoming websocket updates - nothing moves until a node is dragged.
+  let frozen = false;
+  let freezeInterval = null;
+  const freezeBtn = document.getElementById('freezeBtn');
+
+  function pinAllKnown() {
+    nodeById.forEach(pinNode);
+  }
+
+  freezeBtn.addEventListener('click', () => {
+    frozen = !frozen;
+    freezeBtn.textContent = frozen ? 'Unfreeze' : 'Freeze';
+    freezeBtn.classList.toggle('frozen', frozen);
+    if (frozen) {
+      pinAllKnown();
+      Graph.d3Force('charge').strength(0);
+      // A single pin can still leave a frame or two of coast before it
+      // fully takes hold. Re-asserting it on a short interval for as long
+      // as we're frozen stamps out momentum immediately instead of
+      // letting it settle out on its own.
+      freezeInterval = setInterval(pinAllKnown, 100);
+    } else {
+      clearInterval(freezeInterval);
+      freezeInterval = null;
+      // Reset the settle clock too, or the auto-settle interval above
+      // would see these as "already stable" and re-pin them on its very
+      // next tick, making Unfreeze a no-op.
+      nodeById.forEach(n => { n.fx = null; n.fy = null; n.fz = null; n.__posSince = null; });
+      Graph.d3Force('charge').strength(-15);
+      Graph.d3ReheatSimulation();
+    }
+  });
+
+  // 3d-force-graph treats every graphData() call as a brand new dataset
+  // unless we hand it back the SAME node objects. Fresh objects each
+  // message means every node loses its simulated x/y/z and snaps back to
+  // the origin, which is what causes a collapse-and-reexpand pulse on
+  // every update. Keeping a persistent map and mutating in place lets
+  // existing nodes keep their position across updates.
+  const nodeById = new Map();
+
+  function mergeSnapshot(data) {
+    const seen = new Set();
+    for (const n of data.nodes) {
+      seen.add(n.id);
+      const existing = nodeById.get(n.id);
+      if (existing) {
+        Object.assign(existing, n); // keeps x/y/z/vx/vy/vz untouched
+      } else {
+        nodeById.set(n.id, { ...n });
+      }
+    }
+    for (const id of nodeById.keys()) {
+      if (!seen.has(id)) nodeById.delete(id);
+    }
+    return {
+      nodes: Array.from(nodeById.values()),
+      links: data.links, // links carry no position state, safe to replace
+    };
+  }
+
+  let lastRawNodeCount = null;
 
   function connect() {
     const ws = new WebSocket(`ws://${location.host}/ws`);
-    ws.onopen = () => { statusEl.textContent = 'live'; };
+    ws.onopen = () => { statusEl.textContent = 'live'; console.log('[NV] ws open'); };
     ws.onmessage = (ev) => {
       const data = JSON.parse(ev.data);
+      if (lastRawNodeCount != null && data.nodes.length < lastRawNodeCount * 0.5) {
+        console.warn(`[NV] raw node count dropped sharply: ${lastRawNodeCount} -> ${data.nodes.length}`);
+      }
+      lastRawNodeCount = data.nodes.length;
+      const merged = mergeSnapshot(data);
+      console.log(`[NV] t=${Date.now()} raw(nodes=${data.nodes.length},links=${data.links.length}) merged(nodes=${merged.nodes.length})`);
       statusEl.textContent = `live - ${data.nodes.length} nodes / ${data.links.length} links`;
-      Graph.graphData(data);
+      Graph.graphData(merged);
+      // Nodes that are brand new this tick don't get an x/y/z from the
+      // engine until it ticks, which happens on the next animation frame -
+      // so a node arriving while frozen needs a beat before it can be pinned.
+      if (frozen) requestAnimationFrame(pinAllKnown);
     };
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
+      console.warn(`[NV] ws close t=${Date.now()} code=${ev.code} reason=${ev.reason}`);
       statusEl.textContent = 'disconnected, retrying...';
       setTimeout(connect, 2000);
     };
