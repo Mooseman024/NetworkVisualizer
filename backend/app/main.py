@@ -1,4 +1,5 @@
 import asyncio
+import os
 import socket
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -10,8 +11,10 @@ from fastapi.staticfiles import StaticFiles
 from .graph_state import GraphState
 from .normalizer import normalize
 from .sources.local_poller import run_local_poller
+from .sources.pfsense_syslog import run_pfsense_listener
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
+PFSENSE_SYSLOG_PORT = int(os.environ.get("NV_PFSENSE_SYSLOG_PORT", "5140"))
 
 
 def get_local_ips() -> set[str]:
@@ -51,6 +54,7 @@ async def broadcast_loop():
 async def lifespan(app: FastAPI):
     tasks = [
         asyncio.create_task(run_local_poller(graph_state)),
+        asyncio.create_task(run_pfsense_listener(graph_state, port=PFSENSE_SYSLOG_PORT)),
         asyncio.create_task(prune_loop()),
         asyncio.create_task(broadcast_loop()),
     ]
