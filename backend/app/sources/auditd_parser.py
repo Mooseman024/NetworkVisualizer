@@ -99,6 +99,19 @@ _SADDR_INET_RE = re.compile(r"SADDR=\{\s*saddr_fam=(inet6?)\s+laddr=(\S+)\s+lpor
 # dropped quietly, not loudly -- it's expected, not a parse failure).
 EDGE_SYSCALLS = {"connect", "accept", "accept4"}
 
+# A real finding from live validation (not in the original docstring's list,
+# found while smoke-testing the real shipper against the live audit.log):
+# sshd's own re-exec'd per-connection child process periodically calls
+# connect() with the wildcard any-address (0.0.0.0 or ::) and port 22 as
+# some internal self-referential operation -- not a connection to any real
+# peer. Confirmed real line:
+#   type=SYSCALL ... SYSCALL=connect ... comm="sshd" ...
+#   type=SOCKADDR ...: SADDR={ saddr_fam=inet6 laddr=:: lport=22 }
+# Without filtering this, the graph would show phantom edges to "0.0.0.0"
+# and "::" nodes that aren't real hosts. Rejected generically (any syscall,
+# not just sshd's) since an unspecified address is never a real peer.
+_UNSPECIFIED_ADDRS = {"0.0.0.0", "::"}
+
 
 def audit_key(line: str) -> Optional[str]:
     """Extract the `audit(<timestamp>:<serial>)` correlation key from a line.
@@ -165,6 +178,8 @@ def build_record(syscall_info: dict, sockaddr_info: dict, host_ip: str) -> Optio
     if syscall not in EDGE_SYSCALLS:
         return None
     if not syscall_info["success"]:
+        return None
+    if sockaddr_info["addr"] in _UNSPECIFIED_ADDRS:
         return None
 
     if syscall == "connect":
