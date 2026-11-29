@@ -215,14 +215,29 @@
     .onNodeDragEnd(pinNode) // dropped nodes stay exactly where placed
     .graphData({ nodes: [], links: [] });
 
+  // Known hosts act as attractors (positive charge pulls neighbors toward
+  // them); unknown hosts stay on the original repulsive charge so they
+  // still spread out from each other rather than clumping, but still get
+  // pulled in by any known host they're connected to. This is step one
+  // toward eventually clustering by network zone the same way - a known
+  // host pulling its neighbors in now is mechanically the same lever a
+  // zone centroid would use later, just targeting a node instead of a
+  // fixed point.
+  const UNKNOWN_CHARGE = -15;
+  const KNOWN_CHARGE = 8;
+  function chargeStrength(n) { return n.known ? KNOWN_CHARGE : UNKNOWN_CHARGE; }
+
   // Default repulsion (forceManyBody) computes a force between every node
   // pair regardless of distance, which kept pushing weakly-connected nodes
   // (we get a lot of these from short-lived ephemeral connections) further
   // out on every reheat - that's the "floating away" drift. distanceMax
   // caps the range the force is even computed over, so repulsion stops
   // contributing once nodes are already far enough apart instead of
-  // pushing indefinitely.
-  Graph.d3Force('charge').strength(-15).distanceMax(300);
+  // pushing indefinitely. distanceMin matters more now that attraction
+  // (positive charge) is in play too - without a floor, two nodes pulling
+  // toward each other can get close enough for the 1/d^2 force to spike
+  // and fling them apart instead of settling.
+  Graph.d3Force('charge').strength(chargeStrength).distanceMax(300).distanceMin(10);
 
   // The simulation recomputes forces for every node forever by default, so
   // as ephemeral connections keep adding/removing nodes every broadcast,
@@ -272,7 +287,7 @@
       // would see these as "already stable" and re-pin them on its very
       // next tick, making Unfreeze a no-op.
       nodeById.forEach(n => { n.fx = null; n.fy = null; n.fz = null; n.__posSince = null; });
-      Graph.d3Force('charge').strength(-15);
+      Graph.d3Force('charge').strength(chargeStrength);
       Graph.d3ReheatSimulation();
     }
   });
