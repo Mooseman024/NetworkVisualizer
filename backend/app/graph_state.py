@@ -2,6 +2,7 @@ import asyncio
 import time
 from typing import Iterable
 
+from .known_hosts import load_known_hosts
 from .schemas import NormalizedRecord
 
 
@@ -74,7 +75,10 @@ class GraphState:
 
     async def snapshot(self) -> dict:
         async with self._lock:
-            nodes = [dict(n) for n in self.nodes.values()]
+            known_hosts = load_known_hosts()
+            nodes = [
+                {**n, "known": n["id"] in known_hosts} for n in self.nodes.values()
+            ]
             links = [
                 {
                     "source": e["src"],

@@ -53,8 +53,8 @@
   </div>
   <div class="section">
     <div class="heading">Nodes</div>
-    <div><span class="ball" style="background:#ffcc00"></span>This host</div>
-    <div><span class="ball" style="background:#4da6ff"></span>Remote host</div>
+    <div><span class="ball" style="background:#4da6ff"></span>Known host</div>
+    <div><span class="ball" style="background:#fb923c"></span>Unknown host</div>
   </div>
 </div>
 <div id="graph"></div>
@@ -99,12 +99,15 @@
   // take the whole node renderer down with it - 3d-force-graph calls this
   // once per node, so an unguarded throw here previously meant no nodes
   // rendered at all, not just missing labels.
+  const NODE_COLORS = { known: '#4da6ff', unknown: '#fb923c' };
+  function nodeStatus(n) { return n.known ? 'known' : 'unknown'; }
+
   function makeNodeLabelSprite(n) {
     if (typeof SpriteText === 'undefined') return null;
     try {
       const sprite = new SpriteText(n.id);
-      sprite.color = n.is_self ? '#ffcc00' : '#cde';
-      sprite.textHeight = n.is_self ? 4 : 3;
+      sprite.color = NODE_COLORS[nodeStatus(n)];
+      sprite.textHeight = 3;
       sprite.position.set(0, -6, 0);
       return sprite;
     } catch (e) {
@@ -116,7 +119,7 @@
   const Graph = ForceGraph3D()(document.getElementById('graph'))
     .backgroundColor('#0a0e14')
     .nodeLabel(n => n.id)
-    .nodeColor(n => n.is_self ? '#ffcc00' : '#4da6ff')
+    .nodeColor(n => NODE_COLORS[nodeStatus(n)])
     .nodeRelSize(4)
     .nodeThreeObjectExtend(true)
     .nodeThreeObject(makeNodeLabelSprite)

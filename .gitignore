@@ -2,3 +2,7 @@ backend/venv/
 __pycache__/
 *.pyc
 .DS_Store
+
+# Real lab host IPs accumulate here once populated - same sensitivity as
+# the inventory sheet, never belongs in a public repo.
+backend/known_hosts.txt
