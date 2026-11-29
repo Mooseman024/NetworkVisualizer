@@ -157,7 +157,7 @@
   // on top via nodeThreeObject, guarded the same way the label sprite is -
   // THREE isn't guaranteed to be on window just because 3d-force-graph
   // loaded, so a missing glow must degrade silently, not break rendering.
-  function nodeVal(n) { return n.known ? 2.2 : 1; }
+  function nodeVal() { return 1; } // uniform size - known/unknown differ by color (and glow) only
 
   function makeNodeExtras(n) {
     const group = (typeof THREE !== 'undefined') ? new THREE.Group() : null;
