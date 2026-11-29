@@ -9,6 +9,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 
 from .graph_state import GraphState
+from .known_hosts import read_known_hosts_text, write_known_hosts_text
 from .normalizer import normalize
 from .sources.auditd_listener import run_auditd_listener
 from .sources.local_poller import run_local_poller
@@ -81,6 +82,17 @@ async def get_graph():
 async def ingest(raw: dict, source_type: str = "generic"):
     rec = normalize(raw, source_type)
     await graph_state.add_record(rec)
+    return {"status": "ok"}
+
+
+@app.get("/api/known_hosts")
+async def get_known_hosts():
+    return {"content": read_known_hosts_text()}
+
+
+@app.put("/api/known_hosts")
+async def put_known_hosts(body: dict):
+    write_known_hosts_text(body["content"])
     return {"status": "ok"}
 
 
