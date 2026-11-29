@@ -29,11 +29,24 @@ def normalize_pfsense(raw: dict) -> NormalizedRecord:
     )
 
 
-# source_type -> normalizer function. Add a "winlog" normalizer here in a
-# later stage without touching GraphState or the ingest endpoint.
+def normalize_winlog(raw: dict) -> NormalizedRecord:
+    return NormalizedRecord(
+        timestamp=raw.get("timestamp", time.time()),
+        src_ip=raw["src_ip"],
+        src_port=raw.get("src_port"),
+        dst_ip=raw["dst_ip"],
+        dst_port=raw.get("dst_port"),
+        protocol=raw.get("protocol", "tcp"),
+        action=raw.get("action", "unknown"),
+        source_sensor=raw.get("source_sensor", "winlog"),
+    )
+
+
+# source_type -> normalizer function.
 NORMALIZERS = {
     "generic": normalize_generic,
     "pfsense": normalize_pfsense,
+    "winlog": normalize_winlog,
 }
 
 
