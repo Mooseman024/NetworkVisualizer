@@ -94,15 +94,14 @@
 <div id="legend">
   <div class="section">
     <div class="heading">Links</div>
-    <div><span class="swatch" style="background:#2dd4bf"></span>IPv4</div>
-    <div><span class="swatch" style="background:#a78bfa"></span>IPv6</div>
-    <div><span class="swatch" style="background:#facc15"></span>ARP</div>
-    <div><span class="swatch" style="background:#f87171"></span>Unknown</div>
+    <div><span class="swatch" style="background:#22c55e"></span>Connection</div>
+    <div><span class="swatch" style="background:#facc15"></span>IPv6</div>
+    <div><span class="swatch" style="background:#ec4899"></span>ARP</div>
   </div>
   <div class="section">
     <div class="heading">Nodes</div>
-    <div><span class="ball" style="background:#4da6ff"></span>Known host</div>
-    <div><span class="ball" style="background:#fb923c"></span>Unknown host</div>
+    <div><span class="ball" style="background:#a78bfa"></span>Known host</div>
+    <div><span class="ball" style="background:#4da6ff"></span>Unknown host</div>
   </div>
 </div>
 <div id="graph"></div>
@@ -113,14 +112,15 @@
   const statusTextEl = document.getElementById('statusText');
   const statusCountsEl = document.getElementById('statusCounts');
 
-  // Color scheme adopted from Monopticon (github.com/NSkelsey/monopticon):
-  // links are colored by protocol family rather than by allow/deny, since
-  // that's what we actually have data for before pfSense/host logs exist.
+  // Connections are green by default, with IPv6 and ARP picked out as the
+  // two cases worth visually distinguishing (superseded Monopticon's
+  // allow/deny-style per-protocol scheme now that known/unknown host
+  // status is the thing being highlighted on nodes instead).
   const PROTOCOL_COLORS = {
-    ipv4: '#2dd4bf',    // teal
-    ipv6: '#a78bfa',    // purple
-    arp: '#facc15',     // yellow
-    unknown: '#f87171', // red
+    ipv4: '#22c55e',    // green
+    ipv6: '#facc15',    // yellow
+    arp: '#ec4899',     // magenta
+    unknown: '#22c55e', // green
   };
 
   function linkProtocolCategory(l) {
@@ -147,7 +147,7 @@
   // take the whole node renderer down with it - 3d-force-graph calls this
   // once per node, so an unguarded throw here previously meant no nodes
   // rendered at all, not just missing labels.
-  const NODE_COLORS = { known: '#4da6ff', unknown: '#fb923c' };
+  const NODE_COLORS = { known: '#a78bfa', unknown: '#4da6ff' };
   function nodeStatus(n) { return n.known ? 'known' : 'unknown'; }
 
   function makeNodeLabelSprite(n) {
