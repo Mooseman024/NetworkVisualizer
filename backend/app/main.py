@@ -1,0 +1,88 @@
+import asyncio
+import socket
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import psutil
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.staticfiles import StaticFiles
+
+from .graph_state import GraphState
+from .normalizer import normalize
+from .sources.local_poller import run_local_poller
+
+FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
+
+
+def get_local_ips() -> set[str]:
+    ips = {"127.0.0.1"}
+    try:
+        for addrs in psutil.net_if_addrs().values():
+            for a in addrs:
+                if a.family == socket.AF_INET:
+                    ips.add(a.address)
+    except Exception:
+        pass
+    return ips
+
+
+graph_state = GraphState(ttl_seconds=30.0, local_ips=get_local_ips())
+connected_ws: set[WebSocket] = set()
+
+
+async def prune_loop():
+    while True:
+        await graph_state.prune()
+        await asyncio.sleep(5)
+
+
+async def broadcast_loop():
+    while True:
+        snapshot = await graph_state.snapshot()
+        for ws in list(connected_ws):
+            try:
+                await ws.send_json(snapshot)
+            except Exception:
+                connected_ws.discard(ws)
+        await asyncio.sleep(1)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    tasks = [
+        asyncio.create_task(run_local_poller(graph_state)),
+        asyncio.create_task(prune_loop()),
+        asyncio.create_task(broadcast_loop()),
+    ]
+    yield
+    for t in tasks:
+        t.cancel()
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+@app.get("/api/graph")
+async def get_graph():
+    return await graph_state.snapshot()
+
+
+@app.post("/api/ingest")
+async def ingest(raw: dict, source_type: str = "generic"):
+    rec = normalize(raw, source_type)
+    await graph_state.add_record(rec)
+    return {"status": "ok"}
+
+
+@app.websocket("/ws")
+async def ws_endpoint(websocket: WebSocket):
+    await websocket.accept()
+    connected_ws.add(websocket)
+    try:
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        connected_ws.discard(websocket)
+
+
+app.mount("/", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")
