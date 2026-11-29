@@ -8,6 +8,15 @@ from typing import Optional
 # fallback for hosts without WFP auditing enabled. Not yet validated against
 # a real shipper's output - field names are taken from Microsoft's published
 # schemas, not a captured sample.
+#
+# Still unvalidated as of the pass that confirmed SSH is closed on all four
+# lab Windows hosts and WinRM (5985) is open but Kerberos-only (no Basic/
+# NTLM) - getting a real sample would mean authenticating straight to the
+# domain controller with a shared lab credential, which risks an AD lockout
+# for a one-time check, so that was deliberately not attempted. See
+# docs/winlog_setup.md for the full writeup, exactly what was and wasn't
+# checked, and a concrete NXLog config to point at this listener once
+# someone has console/RDP access to confirm the field shapes for real.
 
 # WFP has no textual action field like pf's pass/block - the event ID
 # itself is the allow/deny signal, so the mapping is keyed on EventID
