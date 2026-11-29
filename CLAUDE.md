@@ -8,8 +8,9 @@ for the whole team to watch.
 ## Status
 
 - **`main`**: stage 1 (local connection graph, normalizer pipeline, 3D
-  frontend), stage 2 (pfSense `filterlog` ingestion), and stage 3b
-  (Linux `auditd` intra-VLAN visibility) merged and stable.
+  frontend), stage 2 (pfSense `filterlog` ingestion), stage 3a (Windows
+  WFP intra-VLAN visibility), and stage 3b (Linux `auditd` intra-VLAN
+  visibility) merged and stable.
   Stage 2 has been **validated against a real pfSense box**, not just
   docs: remote syslog delivery, IPv4 field-order parsing, and IPv6 (UDP
   only - mDNS/LLMNR) parsing were all confirmed end-to-end with live
@@ -37,21 +38,28 @@ for the whole team to watch.
   full writeup, including the gaps found and left unguessed (no local
   src port/IP for `connect()`, no local dst port for `accept()`/
   `accept4()`, `protocol` assumed `"tcp"`).
-- **`winlog-ingestion`** (local branch, not pushed): stage 3a, a `winlog`
-  normalizer + listener for Windows Security 5156/5157 (Windows Filtering
-  Platform permit/block) and Sysmon Event ID 3, following the same
-  parser/listener/normalizer pattern as the pfSense stage. **Not yet
-  validated against a real box** - built against Microsoft's documented
-  event schemas only; no real NXLog/Winlogbeat output has been captured,
-  so field names/casing are unconfirmed. Reachability to the four real
-  Windows hosts (DC/CA/WebServer/WS01) was checked: SSH is closed on all
-  four, WinRM (5985) is open on all four but enforces Kerberos-only auth
-  (a domain GPO) with no Basic/NTLM fallback - getting a real sample that
-  way means authenticating straight to the DC's KDC with the one password
-  shared by the whole lab, a blast-radius/lockout-risk decision left for
-  explicit human sign-off rather than attempted unilaterally. Needs that
-  decision, or some other path to a real box, before this moves off its
-  branch - same bar stages 2 and 3b already cleared.
+  Stage 3a (a `winlog` normalizer + listener for Windows Security 5156/
+  5157, fed by NXLog) has also been **validated against a real box**
+  (StrawHat-DC, the lab's domain controller) - real WFP-permitted
+  connections (WinRM, an attempted Caldera connection, AD DNS/Kerberos/
+  LDAP/SMB/GC traffic to the collector) were captured end to end into the
+  graph API with zero `unparsed winlog line` warnings. Unlike pfSense's
+  IPv6 field-order surprise, `_parse_wfp`'s field names matched
+  Microsoft's documented schema exactly - no parser changes were needed.
+  Sysmon Event ID 3 (`_parse_sysmon_netconn`) remains unvalidated - no
+  Sysmon-equipped host was available this session, but WFP 5156/5157
+  alone is enough for this stage to work. Two real infra issues were
+  found and fixed along the way: NXLog CE builds packaged by third
+  parties (used because NXLog's own download page gates the installer
+  behind a sign-up form with no stable direct link) can have the wrong
+  module path baked in from their own build environment, fixed with
+  explicit `Moduledir`/`LogFile`/etc. directives under a `define ROOT`
+  in `nxlog.conf`; and the collector's `ufw` only ever allowed
+  loopback-originated traffic on its ingestion ports (`5141`, and the
+  same gap exists for `5142`/auditd) since no prior validation session
+  had shipped to it from another LAN host - not a pfSense concern, since
+  intra-VLAN traffic is exactly what pfSense never sees. See
+  `docs/winlog_setup.md` for the full writeup.
 
 Repo: https://github.com/Mooseman024/NetworkVisualizer (public).
 
