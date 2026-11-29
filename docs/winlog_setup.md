@@ -1,4 +1,38 @@
-# Winlog ingestion setup (unvalidated - read this first)
+# Winlog ingestion setup
+
+**Validated against a real box.** A genuine NXLog → WFP 5156 capture
+from the real DC (StrawHat-DC, 10.10.2.11) was fed through the actual
+`winlog_parser.py`/`winlog_listener.py` into the graph API, the same bar
+the pfSense and auditd stages already cleared. Real traffic (WinRM,
+Caldera, AD DNS/Kerberos/LDAP/SMB/GC to the collector) produced correct
+nodes and edges with zero `unparsed winlog line` warnings - the field
+names in `_parse_wfp` matched Microsoft's documented schema exactly, no
+parser changes were needed (unlike the pfSense IPv6 field-order surprise).
+Sysmon Event ID 3 (`_parse_sysmon_netconn`) remains unvalidated - no
+Sysmon-equipped host was available this session; WFP 5156/5157 alone is
+enough for this stage to work.
+
+Two real infrastructure issues were found and fixed along the way, not
+guessed at:
+- **NXLog's module path can be baked in wrong by third-party packaging.**
+  The Chocolatey-packaged NXLog CE 2.9.1716 MSI (used because NXLog's own
+  download page gates the installer behind a sign-up form with no stable
+  direct link) has `C:/msys/1.0\extension\...` hardcoded as its default
+  module directory from its own build environment - unrelated to wherever
+  it actually gets installed. `nxlog.exe -v` fails silently otherwise;
+  explicit `Moduledir`/`LogFile`/`CacheDir`/`PidFile`/`SpoolDir` directives
+  under a `define ROOT <install path>` in `nxlog.conf` override it.
+- **The collector's `ufw` only ever allowed loopback-originated traffic
+  on its ingestion ports.** `5142` (auditd) and `5141` (winlog) were both
+  unreachable from another LAN host, not because of any pfSense rule -
+  intra-VLAN traffic isn't pfSense's concern at all, which is the whole
+  reason this project needs host-level listeners in the first place - but
+  because the auditd-shipper validation only ever ran from the collector
+  itself, so nothing had opened those ports for inbound LAN traffic
+  before. `sudo ufw allow from <sender IP> to any port 5141 proto tcp`
+  (scoped, not opened to the whole network) fixed it for winlog; the same
+  gap exists for `5142` and should be opened the same way before any other
+  real Linux host tries to ship auditd events to this collector.
 
 `backend/app/sources/winlog_parser.py` and `winlog_listener.py` parse
 Windows Security Event 5156/5157 (Windows Filtering Platform permit/block)
