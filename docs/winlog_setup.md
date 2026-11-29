@@ -41,14 +41,63 @@ four lab Windows hosts (StrawHat-DC, -CA, -WebServer, -WS01):
   the box being down or the path to it broken independently of anything
   this session touched.
 
-**Net result: reachability was validated (WinRM is there, SSH isn't), but
-no real event payload was captured. The field-name assumptions below are
-still unconfirmed.** If this is picked up later with real RDP/console
-access to one of these boxes (or Kerberos auth is cleared with the team
-first), capturing one real line of shipper output and diffing it against
-`winlog_parser.py`'s field list is the next step - don't skip straight to
-"looks fine," the pfSense parser's IPv6 field order looked fine against
-the docs too and was wrong in a real capture.
+**Net result as of that point: reachability was validated (WinRM is
+there, SSH isn't), but no real event payload was captured.**
+
+## Update: Kerberos cleared, blocked on a macOS-specific client issue instead
+
+In a later session, the user obtained a known-good domain admin
+credential (`MDL\Administrator`) by logging in with it directly - a
+materially different risk profile than the shared `blueteam` account
+above, since (a) the user had just confirmed it works, and (b) AD's
+built-in `Administrator` account is exempt from lockout policy by
+default. On that basis, a real Kerberos auth attempt against the DC's KDC
+(port 88, tunneled through the Hub) was made from macOS and **succeeded**
+- a genuine ticket was issued for `Administrator@MDL.LOCAL`. No lockout,
+no risk materialized.
+
+What's blocking actual remote execution is a *different*, purely
+client-side problem: macOS's built-in Kerberos (Heimdal, via the
+`pykerberos` Python binding) completes the SPNEGO handshake with
+Windows's WinRM service, but the resulting security context isn't one
+Windows can actually use for impersonation. This produced a consistent,
+opaque `HTTP 500` with an empty body from `pywinrm`; switching to
+`pypsrp`/`pyspnego` (the actively-maintained library specifically meant
+to handle this better) just hung indefinitely instead. Both symptoms are
+consistent with a documented, longstanding Heimdal-vs-Windows-SSPI
+interop gap, not a problem with the DC, the credential, the tunnel, or
+this project's own code.
+
+**Decision made:** rather than keep fighting macOS's Kerberos stack, the
+user is moving to a Windows machine they own personally, where native
+PowerShell (`Invoke-Command`/`Enter-PSSession`/`winrm`) uses Windows' own
+SSPI implementation directly - no cross-platform GSSAPI library involved,
+so this entire class of problem shouldn't exist there.
+
+## Resuming on a Windows machine
+
+1. Get that machine onto the lab network (whatever VPN/access method is
+   already in use - not something this repo or CLAUDE.md documents, since
+   it's the user's own setup, done outside any session).
+2. Confirm you can reach the DC: `Test-NetConnection 10.10.2.11 -Port 5985`
+   (WinRM) should succeed.
+3. Authenticate with the `MDL\Administrator` credential (ask the user for
+   the password directly - it is deliberately not written anywhere in
+   this public repo) via `Invoke-Command -ComputerName StrawHat-DC.MDL.local
+   -Credential (Get-Credential) -ScriptBlock { whoami }` as a first sanity
+   check. Native Kerberos should negotiate automatically on a
+   domain-reachable network; `-Authentication Negotiate` can be forced
+   explicitly if it doesn't.
+4. Once that works, follow "What to install" below to get NXLog running
+   and shipping real events to the collector on port 5141.
+5. Follow "What to check once a real line comes through" - **do not skip
+   this step**. Fix `winlog_parser.py` against whatever the real line
+   actually looks like, the same way the pfSense IPv6 field order was
+   fixed against a real capture rather than trusted from docs.
+6. Once validated: commit on this branch (`winlog-ingestion`), then it's
+   ready for the same main-merge treatment `pfsense-ingestion-test` and
+   `auditd-ingestion` already got this session - see `CLAUDE.md`'s
+   Status section on `main` for exactly what that bar looks like.
 
 ## What to install: NXLog, not Winlogbeat (for this listener specifically)
 
