@@ -13,10 +13,12 @@ from .normalizer import normalize
 from .sources.auditd_listener import run_auditd_listener
 from .sources.local_poller import run_local_poller
 from .sources.pfsense_syslog import run_pfsense_listener
+from .sources.winlog_listener import run_winlog_listener
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 PFSENSE_SYSLOG_PORT = int(os.environ.get("NV_PFSENSE_SYSLOG_PORT", "5140"))
 AUDITD_LISTENER_PORT = int(os.environ.get("NV_AUDITD_PORT", "5142"))
+WINLOG_LISTENER_PORT = int(os.environ.get("NV_WINLOG_LISTENER_PORT", "5141"))
 
 
 def get_local_ips() -> set[str]:
@@ -58,6 +60,7 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(run_local_poller(graph_state)),
         asyncio.create_task(run_pfsense_listener(graph_state, port=PFSENSE_SYSLOG_PORT)),
         asyncio.create_task(run_auditd_listener(graph_state, port=AUDITD_LISTENER_PORT)),
+        asyncio.create_task(run_winlog_listener(graph_state, port=WINLOG_LISTENER_PORT)),
         asyncio.create_task(prune_loop()),
         asyncio.create_task(broadcast_loop()),
     ]
