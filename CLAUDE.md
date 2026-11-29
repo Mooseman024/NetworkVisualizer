@@ -8,7 +8,8 @@ for the whole team to watch.
 ## Status
 
 - **`main`**: stage 1 (local connection graph, normalizer pipeline, 3D
-  frontend) and stage 2 (pfSense `filterlog` ingestion) merged and stable.
+  frontend), stage 2 (pfSense `filterlog` ingestion), and stage 3b
+  (Linux `auditd` intra-VLAN visibility) merged and stable.
   Stage 2 has been **validated against a real pfSense box**, not just
   docs: remote syslog delivery, IPv4 field-order parsing, and IPv6 (UDP
   only - mDNS/LLMNR) parsing were all confirmed end-to-end with live
@@ -16,36 +17,41 @@ for the whole team to watch.
   non-UDP IPv6 protocol) is still intentionally unparsed - no real
   captured sample exists for it yet, so it's left alone rather than
   guessed at.
+  Stage 3b (an `auditd` normalizer + listener covering
+  `connect`/`accept`/`accept4`, fed by `scripts/auditd_shipper.py`) has
+  likewise been **validated against a real box** (the collector itself,
+  Minecraft/10.10.2.30, Ubuntu 24.04) - real traffic was generated,
+  captured via `auditctl`/raw `audit.log`, and fed through the actual
+  parser + listener end to end into the graph API, confirmed holding
+  clean over a sustained live window. Three real issues were caught this
+  way, the same way pfSense's IPv6 field order was: modern glibc's
+  `socket.accept()` calls the `accept4` syscall, not `accept`, so a rule
+  watching only `connect,accept,bind` misses every real inbound
+  connection; `bind()` has no peer to pair into a src/dst edge under this
+  project's edge-only graph model, so it's intentionally non-edge-forming
+  even though the rule still watches it; and `sshd`'s own re-exec'd child
+  process periodically calls `connect()` with the wildcard any-address
+  (`0.0.0.0`/`::`) and port 22 as an internal self-referential operation,
+  which would otherwise show up as phantom graph nodes - now filtered.
+  See `backend/app/sources/auditd_parser.py`'s module docstring for the
+  full writeup, including the gaps found and left unguessed (no local
+  src port/IP for `connect()`, no local dst port for `accept()`/
+  `accept4()`, `protocol` assumed `"tcp"`).
 - **`winlog-ingestion`** (local branch, not pushed): stage 3a, a `winlog`
   normalizer + listener for Windows Security 5156/5157 (Windows Filtering
   Platform permit/block) and Sysmon Event ID 3, following the same
   parser/listener/normalizer pattern as the pfSense stage. **Not yet
   validated against a real box** - built against Microsoft's documented
   event schemas only; no real NXLog/Winlogbeat output has been captured,
-  so field names/casing are unconfirmed. Needs a real Windows host with
-  WFP auditing or Sysmon installed, shipping through NXLog or Winlogbeat,
-  before this moves off its branch - same bar stage 2 just cleared.
-- **`auditd-ingestion`** (local branch, not pushed): stage 3b, the Linux
-  half of per-host intra-VLAN visibility - an `auditd` normalizer +
-  listener covering `connect`/`accept`/`accept4` (see below), fed by a new
-  `scripts/auditd_shipper.py` tailer. **Validated against a real box**
-  (the collector itself, Minecraft/10.10.2.30, Ubuntu 24.04): real traffic
-  (`curl`, a throwaway `python3 -m http.server`) was generated, captured
-  with `auditctl`/raw `audit.log`, and fed through the actual parser +
-  listener end to end into the graph API. Two things the initial rule
-  design got wrong were caught this way, the same way pfSense's IPv6
-  field order was: modern glibc's `socket.accept()` calls the `accept4`
-  syscall, not `accept` - a rule watching only `connect,accept,bind`
-  produces zero inbound-connection records against a real modern Linux
-  box; and `bind()` has no peer to pair with into a src/dst edge under
-  this project's edge-only graph model, so it's intentionally not
-  edge-producing even though the rule still watches it. See
-  `backend/app/sources/auditd_parser.py`'s module docstring for the full
-  writeup, including the other gaps found and left unguessed (no local
-  src port/IP for `connect()`, no local dst port for `accept()`/`accept4()`,
-  `protocol` assumed `"tcp"`).
-- Not started: the Windows-equivalent validation for `winlog-ingestion`
-  (see above) - that's the other half of intra-VLAN visibility.
+  so field names/casing are unconfirmed. Reachability to the four real
+  Windows hosts (DC/CA/WebServer/WS01) was checked: SSH is closed on all
+  four, WinRM (5985) is open on all four but enforces Kerberos-only auth
+  (a domain GPO) with no Basic/NTLM fallback - getting a real sample that
+  way means authenticating straight to the DC's KDC with the one password
+  shared by the whole lab, a blast-radius/lockout-risk decision left for
+  explicit human sign-off rather than attempted unilaterally. Needs that
+  decision, or some other path to a real box, before this moves off its
+  branch - same bar stages 2 and 3b already cleared.
 
 Repo: https://github.com/Mooseman024/NetworkVisualizer (public).
 
@@ -56,21 +62,21 @@ Repo: https://github.com/Mooseman024/NetworkVisualizer (public).
   protocol, action, source_sensor}`.
 - `backend/app/normalizer.py` - `source_type -> NormalizedRecord`
   dispatch. `"generic"` and `"pfsense"` exist on `main`; `"winlog"` exists
-  on the unmerged `winlog-ingestion` branch; `"auditd"` exists on the
-  unmerged `auditd-ingestion` branch.
+  on `main` too, alongside `"generic"` and `"pfsense"`; `"winlog"` exists
+  only on the unmerged `winlog-ingestion` branch.
 - `backend/app/graph_state.py` - nodes/edges built purely from observed
   records (no pre-defined topology), pruned by TTL so the graph reflects
   current activity.
 - `backend/app/sources/` - data sources: `local_poller.py` (psutil,
   per-process iteration to avoid needing root), `pfsense_parser.py` +
   `pfsense_syslog.py` (UDP syslog listener on :5140, `NV_PFSENSE_SYSLOG_PORT`
-  to override), and on `winlog-ingestion`: `winlog_parser.py` +
+  to override), `auditd_parser.py` + `auditd_listener.py` (TCP listener on
+  :5142, `NV_AUDITD_PORT` to override) paired with `scripts/auditd_shipper.py`
+  (a stdlib-only tailer that runs on each monitored Linux host, not the
+  collector, and ships `/var/log/audit/audit.log` lines to the listener),
+  and on the unmerged `winlog-ingestion` branch: `winlog_parser.py` +
   `winlog_listener.py` (TCP listener on :5141, `NV_WINLOG_LISTENER_PORT`
-  to override). On `auditd-ingestion`: `auditd_parser.py` +
-  `auditd_listener.py` (TCP listener on :5142, `NV_AUDITD_PORT` to
-  override) paired with `scripts/auditd_shipper.py`, a stdlib-only tailer
-  that runs on each monitored Linux host (not the collector) and ships
-  `/var/log/audit/audit.log` lines to the listener.
+  to override).
 - `frontend/index.html` - single-page 3D view (`3d-force-graph`/three.js),
   WebSocket-fed. No build step, no framework - keep it that way unless a
   real need shows up.
