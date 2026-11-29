@@ -8,19 +8,26 @@ for the whole team to watch.
 ## Status
 
 - **`main`**: stage 1 (local connection graph, normalizer pipeline, 3D
-  frontend) merged and stable.
-- **`pfsense-ingestion-test`** (pushed, not merged): stage 2, pfSense
-  `filterlog` ingestion. Field-order parsing is built against documented
-  pfSense behavior but **not yet validated against a real pfSense box** -
-  watch for `unparsed pfsense syslog line` warnings in the server log when
-  testing, and treat any mismatch as expected until confirmed working.
-  IPv6 filterlog entries are intentionally not parsed yet (pfSense's own
-  docs for the IPv6 field order are known-unreliable per community
-  reports).
-- Not started: per-host log shippers for intra-VLAN visibility (Winlogbeat/
-  NXLog for Windows Security 5156 or Sysmon; auditd or a small agent for
-  Linux) - pfSense only sees traffic that crosses it, not host-to-host
-  traffic on the same VLAN.
+  frontend) and stage 2 (pfSense `filterlog` ingestion) merged and stable.
+  Stage 2 has been **validated against a real pfSense box**, not just
+  docs: remote syslog delivery, IPv4 field-order parsing, and IPv6 (UDP
+  only - mDNS/LLMNR) parsing were all confirmed end-to-end with live
+  captured traffic through to the graph API. IPv6 TCP (and any other
+  non-UDP IPv6 protocol) is still intentionally unparsed - no real
+  captured sample exists for it yet, so it's left alone rather than
+  guessed at.
+- **`winlog-ingestion`** (local branch, not pushed): stage 3a, a `winlog`
+  normalizer + listener for Windows Security 5156/5157 (Windows Filtering
+  Platform permit/block) and Sysmon Event ID 3, following the same
+  parser/listener/normalizer pattern as the pfSense stage. **Not yet
+  validated against a real box** - built against Microsoft's documented
+  event schemas only; no real NXLog/Winlogbeat output has been captured,
+  so field names/casing are unconfirmed. Needs a real Windows host with
+  WFP auditing or Sysmon installed, shipping through NXLog or Winlogbeat,
+  before this moves off its branch - same bar stage 2 just cleared.
+- Not started: a per-host shipper for Linux (auditd or a small agent) -
+  the other half of intra-VLAN visibility, since pfSense only sees
+  traffic that crosses it, not host-to-host traffic on the same VLAN.
 
 Repo: https://github.com/Mooseman024/NetworkVisualizer (public).
 
@@ -30,14 +37,16 @@ Repo: https://github.com/Mooseman024/NetworkVisualizer (public).
   normalizes into: `{timestamp, src_ip, src_port, dst_ip, dst_port,
   protocol, action, source_sensor}`.
 - `backend/app/normalizer.py` - `source_type -> NormalizedRecord`
-  dispatch. `"generic"` and `"pfsense"` exist; a `"winlog"` normalizer is
-  the next one to add, without touching anything else.
+  dispatch. `"generic"` and `"pfsense"` exist on `main`; `"winlog"` exists
+  on the unmerged `winlog-ingestion` branch.
 - `backend/app/graph_state.py` - nodes/edges built purely from observed
   records (no pre-defined topology), pruned by TTL so the graph reflects
   current activity.
 - `backend/app/sources/` - data sources: `local_poller.py` (psutil,
   per-process iteration to avoid needing root), `pfsense_parser.py` +
   `pfsense_syslog.py` (UDP syslog listener on :5140, `NV_PFSENSE_SYSLOG_PORT`
+  to override), and on `winlog-ingestion`: `winlog_parser.py` +
+  `winlog_listener.py` (TCP listener on :5141, `NV_WINLOG_LISTENER_PORT`
   to override).
 - `frontend/index.html` - single-page 3D view (`3d-force-graph`/three.js),
   WebSocket-fed. No build step, no framework - keep it that way unless a
