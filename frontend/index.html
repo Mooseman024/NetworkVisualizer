@@ -263,7 +263,12 @@
           let dx = (b.x || 0) - (a.x || 0);
           let dy = (b.y || 0) - (a.y || 0);
           let dz = (b.z || 0) - (a.z || 0);
-          const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 0.01;
+          // Clamped to a floor, not just guarded against exactly zero: two
+          // hubs landing a few units apart by chance still sends
+          // (MIN-dist)/dist toward a huge spike and can blow the whole
+          // simulation up to NaN on the very next tick. Verified with a
+          // headless d3-force-3d run before shipping this floor.
+          const dist = Math.max(Math.sqrt(dx * dx + dy * dy + dz * dz), 5);
           if (dist >= KNOWN_MIN_SEPARATION) continue;
           const push = (KNOWN_MIN_SEPARATION - dist) / dist * KNOWN_SEPARATION_STRENGTH * alpha;
           dx *= push; dy *= push; dz *= push;
@@ -482,7 +487,20 @@
       const jitter = () => (Math.random() - 0.5) * 20;
       return { x: neighbor.x + jitter(), y: neighbor.y + jitter(), z: neighbor.z + jitter() };
     }
-    return {}; // no positioned neighbor yet - fall back to the engine default
+    // No positioned neighbor to spawn next to (first node of its kind, or
+    // a mass rebuild where nothing has settled yet this tick). We used to
+    // fall back to the engine default here - but d3-force's own initial
+    // scatter comes from a FIXED-SEED random generator, not Math.random(),
+    // so every simulation restart (e.g. Reset Layout) scattered nodes into
+    // the exact same starting spots and settled into the exact same final
+    // layout every time. Verified headlessly with the real d3-force-3d
+    // engine before concluding this was the cause, not a rendering/cache
+    // issue. Seeding with our own Math.random() here breaks that.
+    return {
+      x: (Math.random() - 0.5) * 200,
+      y: (Math.random() - 0.5) * 200,
+      z: (Math.random() - 0.5) * 200,
+    };
   }
 
   // Edge count per node, recomputed every snapshot - feeds linkDistance's
