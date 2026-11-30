@@ -361,6 +361,13 @@
   // underneath it changes. Resetting unpins everything, zeroes each hub's
   // ring-spoke counter so new rings start fresh, and reheats the sim so
   // physics actually re-settles against the current known/unknown state.
+  // Unpinning in place isn't enough to actually rebuild the structure:
+  // mergeSnapshot only calls spawnPositionNear (the ring placement) for a
+  // node it's never seen before. A node that already exists in nodeById
+  // just gets Object.assign'd and nudged, no matter how thoroughly we
+  // clear its fx/fy/fz. So a real rebuild clears nodeById entirely -
+  // every node looks brand-new to mergeSnapshot on the next broadcast,
+  // same as a first-ever page load, and gets re-placed from scratch.
   const resetLayoutBtn = document.getElementById('resetLayoutBtn');
   function resetLayout() {
     if (frozen) {
@@ -370,12 +377,9 @@
       clearInterval(freezeInterval);
       freezeInterval = null;
     }
-    nodeById.forEach(n => {
-      n.fx = null; n.fy = null; n.fz = null;
-      n.__posSince = null; n.__spokeCount = 0;
-    });
+    nodeById.clear();
+    Graph.graphData({ nodes: [], links: [] }); // clear the view immediately, don't wait for the next broadcast
     Graph.d3Force('charge').strength(chargeStrength);
-    Graph.d3ReheatSimulation();
   }
   resetLayoutBtn.addEventListener('click', resetLayout);
 
