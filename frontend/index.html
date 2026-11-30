@@ -42,6 +42,12 @@
     background: #1a2230; color: #cde; border: 1px solid #3a4a60; border-radius: 4px;
   }
 
+  #resetLayoutBtn {
+    position: fixed; top: 82px; right: 10px; z-index: 10;
+    font: 12px monospace; padding: 6px 12px; cursor: pointer;
+    background: #1a2230; color: #cde; border: 1px solid #3a4a60; border-radius: 4px;
+  }
+
   #hostsOverlay {
     display: none; position: fixed; inset: 0; z-index: 20;
     background: rgba(0, 0, 0, 0.5);
@@ -79,6 +85,7 @@
 </div>
 <button id="freezeBtn">Freeze</button>
 <button id="editHostsBtn">Edit Known Hosts</button>
+<button id="resetLayoutBtn">Reset Layout</button>
 <div id="hostsOverlay">
   <div id="hostsPanel">
     <h3>Known Hosts</h3>
@@ -345,6 +352,33 @@
     }
   });
 
+  // A host flipping known<->unknown already changes its charge/color on
+  // the next broadcast (chargeStrength/nodeColor read n.known live), but
+  // its POSITION doesn't follow: the auto-settle timer has likely already
+  // pinned it (and its neighbors) at their old spot, and the golden-angle
+  // ring placement in spawnPositionNear only ever runs once, at spawn. So
+  // the old structure just sits there even after the classification
+  // underneath it changes. Resetting unpins everything, zeroes each hub's
+  // ring-spoke counter so new rings start fresh, and reheats the sim so
+  // physics actually re-settles against the current known/unknown state.
+  const resetLayoutBtn = document.getElementById('resetLayoutBtn');
+  function resetLayout() {
+    if (frozen) {
+      frozen = false;
+      freezeBtn.textContent = 'Freeze';
+      freezeBtn.classList.remove('frozen');
+      clearInterval(freezeInterval);
+      freezeInterval = null;
+    }
+    nodeById.forEach(n => {
+      n.fx = null; n.fy = null; n.fz = null;
+      n.__posSince = null; n.__spokeCount = 0;
+    });
+    Graph.d3Force('charge').strength(chargeStrength);
+    Graph.d3ReheatSimulation();
+  }
+  resetLayoutBtn.addEventListener('click', resetLayout);
+
   // Known-hosts edit panel: a plain textarea over the raw file, not a real
   // terminal - a web-exposed shell on the collector would be a real attack
   // surface, and this gets the same practical result (view/add/delete
@@ -388,6 +422,7 @@
         body: JSON.stringify({ content: hostsTextarea.value }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      resetLayout(); // host list changed - old pinned structure no longer matches it
       setHostsStatus('saved', 'ok');
       setTimeout(closeHostsPanel, 500);
     } catch (e) {
