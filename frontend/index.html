@@ -377,6 +377,7 @@
       clearInterval(freezeInterval);
       freezeInterval = null;
     }
+    console.log(`[NV] resetLayout: clearing ${nodeById.size} nodes`);
     nodeById.clear();
     Graph.graphData({ nodes: [], links: [] }); // clear the view immediately, don't wait for the next broadcast
     Graph.d3Force('charge').strength(chargeStrength);
