@@ -558,6 +558,8 @@
       }
       lastRawNodeCount = data.nodes.length;
       const merged = mergeSnapshot(data);
+      const nanNode = merged.nodes.find(n => [n.x, n.y, n.z].some(v => typeof v === 'number' && Number.isNaN(v)));
+      if (nanNode) console.warn('[NV] node has NaN position:', nanNode.id, nanNode.x, nanNode.y, nanNode.z);
       console.log(`[NV] t=${Date.now()} raw(nodes=${data.nodes.length},links=${data.links.length}) merged(nodes=${merged.nodes.length})`);
       statusCountsEl.textContent = `${data.nodes.length} nodes / ${data.links.length} links`;
       Graph.graphData(merged);
